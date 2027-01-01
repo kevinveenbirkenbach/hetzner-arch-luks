@@ -18,7 +18,7 @@
 #   4.15 chroot + mkinitcpio -P
 #
 # DESTRUCTIVE: /dev/md1 will be re-formatted with LUKS. Any data not under
-# /mnt (vg0-root) is lost. Confirmation prompted before the format step.
+# /mnt (vg0-root) is lost. Confirmation prompted before vg0 is removed.
 
 set -e
 
@@ -38,21 +38,20 @@ echo 200000 > /proc/sys/dev/raid/speed_limit_max
 banner "4.6 unmount original root"
 umount /mnt
 
+banner "CONFIRMATION REQUIRED"
+echo "About to remove volume group vg0 and to luksFormat /dev/md1. This is DESTRUCTIVE."
+echo "Type 'YES' to continue (anything else aborts):"
+read -r confirm
+if [ "$confirm" != "YES" ]; then
+  echo "Aborted by user. vg0 and /dev/md1 are unchanged."
+  exit 1
+fi
+
 banner "4.7 remove unencrypted VG (frees /dev/md1)"
 vgremove -f vg0
 
 banner "4.8 RAID state"
 cat /proc/mdstat
-
-banner "CONFIRMATION REQUIRED"
-echo "About to luksFormat /dev/md1. This is DESTRUCTIVE for /dev/md1."
-echo "Type 'YES' to continue (anything else aborts):"
-read -r confirm
-if [ "$confirm" != "YES" ]; then
-  echo "Aborted by user before luksFormat. /oldroot still has your data;"
-  echo "you can re-create the original LVM by hand from there if needed."
-  exit 1
-fi
 
 banner "4.9 LUKS format /dev/md1 (you will be prompted for the NEW passphrase)"
 cryptsetup --cipher aes-xts-plain64 --key-size 256 --hash sha256 \

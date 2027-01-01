@@ -5,6 +5,7 @@ Top-level structure:
     hal status HOST
     hal diagnose HOST
     hal unlock HOST
+    hal record-key HOST
     hal forget HOST
 
     hal connect {rescue,chroot,server} HOST [CMD...]
@@ -84,6 +85,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_host(p)
     _add_passphrase_flag(p)
+
+    p = sub.add_parser(
+        "record-key",
+        help="On the booted system: record its SSH host keys. Needed once before the first `unlock` of a server.",
+    )
+    _add_host(p)
 
     p = sub.add_parser(
         "forget",
@@ -167,7 +174,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p = p_setup_sub.add_parser(
         "encrypt-root",
-        help="In rescue: full LUKS conversion of an installed Arch (sections 4.4–4.15). DESTRUCTIVE — confirms before format.",
+        help="In rescue: full LUKS conversion of an installed Arch (sections 4.4–4.15). DESTRUCTIVE — asks before it removes vg0.",
     )
     _add_host(p)
 
@@ -243,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
         return remote.diagnose(args.host, ask_passphrase=pp)
     if args.cmd == "unlock":
         return remote.unlock(args.host, ask_passphrase=pp)
+    if args.cmd == "record-key":
+        return remote.record_key(args.host)
     if args.cmd == "forget":
         return remote.forget_passphrase(args.host)
 

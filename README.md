@@ -31,6 +31,7 @@ Run `hal --help`, `hal <group> --help`, or `hal <group> <target> --help` for the
 | `hal status <host>` | Ping + port scan + SSH banner. No login. |
 | `hal diagnose <host>` | Rescue → chroot, runs a fixed inspection script. Pipe with `tee` to save. |
 | `hal unlock <host>` | Send the LUKS passphrase from the keyring to dropbear (`cryptroot-unlock`). |
+| `hal record-key <host>` | Booted Arch: record the SSH host keys of the server, so that `unlock` knows them. |
 | `hal forget <host>` | Clear the cached LUKS passphrase from libsecret. |
 
 ### `hal connect <target> <host> [cmd]`
@@ -50,7 +51,7 @@ Open a shell, or run `cmd` non-interactively.
 | `image --autosetup PATH` | In rescue: upload autosetup, run `installimage`. **Destructive.** |
 | `dropbear` | Booted Arch: install dropbear + mkinitcpio plugins, copy authorized_keys, patch HOOKS. |
 | `grub` | Rescue → chroot: install grub package, write LUKS-aware `/etc/default/grub`, grub-install on every boot disk. |
-| `encrypt-root` | Rescue: LUKS-encrypt `/dev/md1`, preserve data via `/oldroot` copy. **Destructive on `/dev/md1`. Confirms before format.** |
+| `encrypt-root` | Rescue: LUKS-encrypt `/dev/md1`, preserve data via `/oldroot` copy. **Destructive on `/dev/md1`. Asks before it removes `vg0`.** |
 
 ### `hal fix <target> <host>` — recovery + maintenance operations
 
@@ -65,6 +66,41 @@ Open a shell, or run `cmd` non-interactively.
 | `expand-fs` | On booted Arch: `lvresize -l +100%FREE /dev/vg0/root && btrfs filesystem resize max /`. |
 
 The LUKS passphrase is prompted (hidden) on first use and cached in the libsecret keyring per host — subsequent runs against the same host don't prompt.
+
+## Host keys
+
+`hal` keeps the SSH host keys in `~/.config/hetzner-arch-luks/known_hosts`,
+apart from `~/.ssh/known_hosts`, under two names per host:
+
+| Name | Which key |
+|---|---|
+| `rescue-<host>` | Rescue system. New on each activation, so `hal` shows it each time: compare it with the one Hetzner shows. |
+| `server-<host>` | Installed Arch, and dropbear in its initramfs. |
+
+`hal setup dropbear` records the keys it creates. A server that was set up
+with an older version needs this once, while it is booted:
+
+```bash
+hal record-key "$SERVER"
+```
+
+When the server waits for its passphrase already, boot the rescue system, run
+`hal connect chroot "$SERVER"` and print `/etc/ssh/ssh_host_rsa_key.pub` there.
+Add its first two words to the file, as the line `server-<host> ssh-rsa AAAA...`
+with the host in lower case. Then deactivate the rescue system, reboot and run
+`hal unlock`.
+
+`hal setup dropbear` creates new keys each time. On an encrypted server the
+initramfs holds the old ones until `hal connect server "$SERVER" mkinitcpio -P`,
+so run this before the next reboot.
+
+`hal unlock` sends the passphrase only to a server whose key is recorded. Use
+the same name or address for `<host>` in every command, because the keys are
+recorded under it. After a new installation, drop the keys of the old one:
+
+```bash
+ssh-keygen -f ~/.config/hetzner-arch-luks/known_hosts -R "server-$SERVER"
+```
 
 ## Setup flow
 

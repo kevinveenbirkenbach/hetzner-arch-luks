@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 
-from .ssh import SshSession, wait_for_port
+from .ssh import SshSession, host_key_options, record_host_keys, wait_for_port
 
 
 # Pre-LUKS step: assemble the RAID arrays. Idempotent (mdadm returns non-zero
@@ -181,18 +181,18 @@ def _setup(ssh: SshSession, host: str, passphrase: str | None) -> None:
 # ---- public entry points (called by cli.py) --------------------------------
 
 
-def _connect_simple(host: str, label: str, command: list[str] | None) -> int:
+def _connect_simple(host: str, stage: str, command: list[str] | None) -> int:
     """Shared body of `connect_rescue` and `connect_server` — wait for SSH,
     then either drop into an interactive shell or run `command` and print.
     """
     _wait_rescue(host)
-    with SshSession(host) as ssh:
+    with SshSession(host, stage) as ssh:
         if command:
             cmd_str = " ".join(shlex.quote(c) for c in command)
-            print(f"==> Running on {label}: {cmd_str}")
+            print(f"==> Running on {stage}: {cmd_str}")
             ssh.run(cmd_str, check=False)
         else:
-            print(f"==> Connected to {label}. Type 'exit' to leave.")
+            print(f"==> Connected to {stage}. Type 'exit' to leave.")
             ssh.run("exec bash -l", tty=True, check=False)
     return 0
 
@@ -220,7 +220,7 @@ def connect_chroot(
     its output."""
     passphrase = _prompt_passphrase(host) if ask_passphrase else None
     _wait_rescue(host)
-    with SshSession(host) as ssh:
+    with SshSession(host, "rescue") as ssh:
         _setup(ssh, host, passphrase)
         if command:
             # Pipe the command into chroot's bash via stdin — avoids all the
@@ -276,8 +276,9 @@ def upgrade_system(host: str, *, ask_passphrase: bool = True) -> int:
 def unlock(host: str, *, ask_passphrase: bool = True) -> int:
     """Pipe the LUKS passphrase to `cryptroot-unlock` on the dropbear that
     is listening from initramfs. Use after a reboot, before the main sshd
-    is reachable. Uses a throwaway known_hosts to avoid host-key conflicts
-    between the dropbear and the real sshd (different host keys, same port).
+    is reachable. dropbear holds the RSA key of the real sshd, so both are
+    known under the stage `server`; an unknown or a changed key ends the
+    connection before the passphrase is sent.
     """
     passphrase = _prompt_passphrase(host) if ask_passphrase else None
     if passphrase is None:
@@ -287,9 +288,8 @@ def unlock(host: str, *, ask_passphrase: bool = True) -> int:
     print(f"==> Sending passphrase to dropbear on {host} ...")
     cmd = [
         "ssh",
-        "-o", "UserKnownHostsFile=/dev/null",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "GlobalKnownHostsFile=/dev/null",
+        *host_key_options(host, "server", "yes"),
+        "-o", "ControlPath=none",
         "-o", "ConnectTimeout=10",
         f"root@{host}",
         "cryptroot-unlock",
@@ -300,6 +300,9 @@ def unlock(host: str, *, ask_passphrase: bool = True) -> int:
     else:
         print(f"==> ssh/cryptroot-unlock exited with code {r.returncode}",
               file=sys.stderr)
+    if r.returncode == 255:
+        print("    No recorded host key? The section \"Host keys\" of the README helps.",
+              file=sys.stderr)
     return r.returncode
 
 
@@ -307,7 +310,7 @@ def expand_fs(host: str) -> int:
     """Run `lvresize -l +100%FREE /dev/vg0/root && btrfs filesystem resize max /`
     on the booted system. No LUKS passphrase needed — server is already up."""
     _wait_rescue(host)
-    with SshSession(host) as ssh:
+    with SshSession(host, "server") as ssh:
         print("==> Expanding LVM root + btrfs filesystem ...")
         ssh.run("lvresize -l +100%FREE /dev/vg0/root && btrfs filesystem resize max /")
     return 0
@@ -315,7 +318,8 @@ def expand_fs(host: str) -> int:
 
 def setup_dropbear(host: str) -> int:
     """Install dropbear + supporting packages, configure SSH keys, patch
-    /etc/mkinitcpio.conf HOOKS. Runs on the booted system. MUTATES."""
+    /etc/mkinitcpio.conf HOOKS, record the new host keys of the server.
+    Runs on the booted system. MUTATES."""
     inside = (
         importlib.resources
         .files("hetzner_arch_luks")
@@ -323,9 +327,30 @@ def setup_dropbear(host: str) -> int:
         .read_bytes()
     )
     _wait_rescue(host)
-    with SshSession(host) as ssh:
+    with SshSession(host, "server") as ssh:
         print("==> Running setup-dropbear on the booted system ...")
         ssh.run("bash -s", input_=inside)
+        listed = _read_server_keys(ssh)
+        record_host_keys(host, "server", listed, keep=True)
+        ssh.run("systemctl reload sshd")
+        _record_server_keys(host, listed)
+    return 0
+
+
+def _read_server_keys(ssh: SshSession) -> str:
+    return ssh.run("cat /etc/ssh/ssh_host_*_key.pub", capture=True).stdout.decode()
+
+
+def _record_server_keys(host: str, public_keys: str) -> None:
+    count = record_host_keys(host, "server", public_keys)
+    print(f"==> Recorded {count} host keys of {host}.")
+
+
+def record_key(host: str) -> int:
+    """Read the host keys of the booted system and record them for `unlock`."""
+    _wait_rescue(host)
+    with SshSession(host, "server") as ssh:
+        _record_server_keys(host, _read_server_keys(ssh))
     return 0
 
 
@@ -346,7 +371,7 @@ def install_image(host: str, autosetup_path: str) -> int:
         return 1
     content = p.read_bytes()
     _wait_rescue(host)
-    with SshSession(host) as ssh:
+    with SshSession(host, "rescue") as ssh:
         print(f"==> Uploading {autosetup_path} → /autosetup on rescue ...")
         ssh.run("cat > /autosetup", input_=content)
         print("==> Running installimage (DESTRUCTIVE — this formats the disks!)")
@@ -368,7 +393,7 @@ def encrypt_root(host: str) -> int:
         .read_bytes()
     )
     _wait_rescue(host)
-    with SshSession(host) as ssh:
+    with SshSession(host, "rescue") as ssh:
         print("==> Uploading encrypt-root script to rescue:/root/_encrypt_root.sh")
         ssh.run("cat > /root/_encrypt_root.sh && chmod +x /root/_encrypt_root.sh",
                 input_=content)
@@ -406,7 +431,7 @@ def _run_chroot_script(host: str, resource: str, label: str, ask_passphrase: boo
         .joinpath(f"resources/{resource}")
         .read_bytes()
     )
-    with SshSession(host) as ssh:
+    with SshSession(host, "rescue") as ssh:
         _setup(ssh, host, passphrase)
         print(f"==> Running {label} inside chroot ...")
         ssh.run("chroot /mnt /bin/bash", input_=inside)
