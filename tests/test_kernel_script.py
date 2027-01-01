@@ -15,8 +15,12 @@ class KernelScriptTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             calls = Path(folder) / "calls"
             calls.touch()
+            boot = Path(folder) / "boot"
+            boot.mkdir()
+            script = Path(folder) / "kernel.sh"
+            script.write_text(SCRIPT.read_text().replace("/var/cache/pacman/pkg/", f"{folder}/cache/").replace("/boot", str(boot)))
             env = {"PATH": f"{STUBS}:{os.environ['PATH']}", "CALLS": str(calls), **settings}
-            done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
+            done = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
             return done, calls.read_text().splitlines()
 
     def test_pacman_loads_a_package_that_is_not_in_the_cache_itself(self):

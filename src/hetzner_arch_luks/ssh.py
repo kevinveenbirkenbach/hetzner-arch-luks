@@ -72,17 +72,19 @@ def remove_stale_known_hosts(host: str) -> None:
     forget_host_keys(host, "rescue")
 
 
-def record_host_keys(host: str, stage: str, public_keys: str) -> int:
+def record_host_keys(host: str, stage: str, public_keys: str, *, keep: bool = False) -> int:
     """
     host        : Name or address as typed by the person.
     stage       : `rescue` or `server`.
     public_keys : Contents of the public key files, one key per line.
+    keep        : Leave the keys recorded before in place.
     """
     keys = PUBLIC_KEY.findall(public_keys)
     if not keys:
         raise ValueError(f"no public host key given for {host}")
     KNOWN_HOSTS.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    forget_host_keys(host, stage)
+    if not keep:
+        forget_host_keys(host, stage)
     with KNOWN_HOSTS.open("a", encoding="utf-8") as handle:
         for key in keys:
             handle.write(f"{known_name(host, stage)} {key}\n")

@@ -19,6 +19,7 @@ class Recorder:
         self.outputs = outputs
         self.calls = []
         self.inputs = []
+        self.failing = None
         self.genuine = subprocess.run
 
     def __call__(self, cmd, **kwargs):
@@ -26,6 +27,8 @@ class Recorder:
             return self.genuine(cmd, **kwargs)
         self.calls.append(cmd)
         self.inputs.append(kwargs.get("input"))
+        if cmd[-1] == self.failing:
+            raise subprocess.CalledProcessError(1, cmd)
         return subprocess.CompletedProcess(cmd, 0, stdout=self.outputs.get(cmd[-1], b""), stderr=b"")
 
     def options(self, index):
@@ -110,6 +113,17 @@ class RecordTest(HostKeyCase):
         self.assertEqual(
             commands[1:4],
             ["bash -s", "cat /etc/ssh/ssh_host_*_key.pub", "systemctl reload sshd"],
+        )
+
+    def test_a_failed_reload_keeps_the_old_key_beside_the_new_ones(self):
+        old = f"server-host {ED25519[:-4]}OLD="
+        self.write_known(old)
+        self.recorder.failing = "systemctl reload sshd"
+        with self.assertRaises(subprocess.CalledProcessError):
+            remote.setup_dropbear("host")
+        self.assertEqual(
+            self.known.read_text().splitlines(),
+            [old, f"server-host {RSA}", f"server-host {ED25519}"],
         )
 
     def test_record_key_reads_the_keys_and_changes_nothing_on_the_server(self):

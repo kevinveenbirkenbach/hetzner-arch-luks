@@ -330,14 +330,19 @@ def setup_dropbear(host: str) -> int:
     with SshSession(host, "server") as ssh:
         print("==> Running setup-dropbear on the booted system ...")
         ssh.run("bash -s", input_=inside)
-        _record_server_keys(ssh, host)
+        listed = _read_server_keys(ssh)
+        record_host_keys(host, "server", listed, keep=True)
         ssh.run("systemctl reload sshd")
+        _record_server_keys(host, listed)
     return 0
 
 
-def _record_server_keys(ssh: SshSession, host: str) -> None:
-    listed = ssh.run("cat /etc/ssh/ssh_host_*_key.pub", capture=True)
-    count = record_host_keys(host, "server", listed.stdout.decode())
+def _read_server_keys(ssh: SshSession) -> str:
+    return ssh.run("cat /etc/ssh/ssh_host_*_key.pub", capture=True).stdout.decode()
+
+
+def _record_server_keys(host: str, public_keys: str) -> None:
+    count = record_host_keys(host, "server", public_keys)
     print(f"==> Recorded {count} host keys of {host}.")
 
 
@@ -345,7 +350,7 @@ def record_key(host: str) -> int:
     """Read the host keys of the booted system and record them for `unlock`."""
     _wait_rescue(host)
     with SshSession(host, "server") as ssh:
-        _record_server_keys(ssh, host)
+        _record_server_keys(host, _read_server_keys(ssh))
     return 0
 
 
