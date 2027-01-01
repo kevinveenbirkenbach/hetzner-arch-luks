@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+printf 'pacman %s\n' "$*" >>"$CALLS"
+if [ "$1" = "-Q" ]; then
+	echo 'linux 6.2.arch1-1'
+	exit 0
+fi
+[ -z "${PACMAN_REFUSES:-}" ]

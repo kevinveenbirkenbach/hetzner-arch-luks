@@ -42,39 +42,13 @@ PKG_NAME="linux-${PREV}-x86_64.pkg.tar.zst"
 CACHE_PATH="/var/cache/pacman/pkg/${PKG_NAME}"
 
 banner "locating package"
-TARGET=""
 if [ -e "$CACHE_PATH" ]; then
   echo "Found in cache: $CACHE_PATH"
-  TARGET="$CACHE_PATH"
+  TARGET=("$CACHE_PATH")
 else
-  echo "Not in cache. Fetching from archive.archlinux.org ..."
   URL="https://archive.archlinux.org/packages/l/linux/${PKG_NAME}"
-  echo "URL: $URL"
-  if curl -fsSL --connect-timeout 15 -o "/tmp/${PKG_NAME}" "$URL"; then
-    TARGET="/tmp/${PKG_NAME}"
-    echo "Downloaded: $TARGET ($(du -h "$TARGET" | cut -f1))"
-  else
-    cat <<EOF >&2
-
-Download failed from $URL.
-Reasons might be:
-  - chroot has no working DNS / no outbound network
-  - the specific version is no longer on archive.archlinux.org
-  - upstream temporarily unavailable
-
-Workarounds:
-  1. Test network from chroot:
-       curl -v https://archive.archlinux.org/
-  2. Manually download on your client:
-       curl -O $URL
-     and SCP into rescue, then place at:
-       /mnt/tmp/${PKG_NAME}
-     (Inside the chroot it appears as /tmp/${PKG_NAME}.)
-  3. Pick a different version — list at:
-       https://archive.archlinux.org/packages/l/linux/
-EOF
-    exit 1
-  fi
+  echo "Not in cache. pacman loads it from: $URL"
+  TARGET=(--disable-sandbox "$URL")
 fi
 
 banner "/boot space before"
@@ -82,7 +56,27 @@ df -h /boot
 ls -lh /boot
 
 banner "downgrading kernel (pacman -U)"
-pacman -U --noconfirm "$TARGET"
+if ! pacman -U --noconfirm "${TARGET[@]}"; then
+  cat <<EOF >&2
+
+pacman could not install ${PKG_NAME}.
+Reasons might be:
+  - chroot has no working DNS / no outbound network
+  - the specific version is no longer on archive.archlinux.org
+  - upstream temporarily unavailable
+  - the signature of the package is not valid
+
+Workarounds:
+  1. Test network from chroot:
+       curl -v https://archive.archlinux.org/
+  2. Manually download the package and its .sig on your client and SCP both
+     into rescue, then place them at:
+       /mnt/var/cache/pacman/pkg/
+  3. Pick a different version — list at:
+       https://archive.archlinux.org/packages/l/linux/
+EOF
+  exit 1
+fi
 
 banner "regenerating initramfs"
 mkinitcpio -P

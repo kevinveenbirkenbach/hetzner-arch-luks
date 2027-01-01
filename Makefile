@@ -10,7 +10,7 @@ PYTHON ?= python3
 PIP    ?= $(PYTHON) -m pip
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-system uninstall clean check
+.PHONY: help install install-system uninstall clean check test
 
 help:
 	@echo "Targets:"
@@ -19,6 +19,7 @@ help:
 	@echo "  uninstall       remove the installed package"
 	@echo "  clean           remove __pycache__, *.egg-info, build/, dist/"
 	@echo "  check           run package smoke tests"
+	@echo "  test            run the unit tests"
 
 install:
 	$(PIP) install --user -e .
@@ -37,3 +38,6 @@ clean:
 check:
 	$(PYTHON) -m hetzner_arch_luks --help >/dev/null
 	$(PYTHON) -c "from hetzner_arch_luks import cli, ssh, probe, remote; print('imports OK')"
+
+test:
+	PYTHONPATH=src $(PYTHON) -m unittest discover -s tests -v
